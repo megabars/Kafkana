@@ -1,0 +1,6 @@
+.build/
+*.o
+*.d
+Kafkana.app/
+/tmp/
+.DS_Store
