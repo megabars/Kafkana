@@ -5,18 +5,8 @@ import Logging
 /// High-level Kafka service that orchestrates topic listing, message fetching, and message sending.
 actor KafkaService {
 
-    private let logger = Logger(label: "kafkana.kafka")
+    private let logger = Logger(label: "kafkana.service")
     private let protocolClient = KafkaProtocolClient()
-
-    private func log(_ msg: String) {
-        let line = "[KafkaService] \(Date()) \(msg)\n"
-        if let data = line.data(using: .utf8) {
-            let url = URL(fileURLWithPath: "/tmp/kafkana_debug.log")
-            if let fh = try? FileHandle(forWritingTo: url) {
-                fh.seekToEndOfFile(); fh.write(data); try? fh.close()
-            } else { try? data.write(to: url) }
-        }
-    }
 
     // MARK: - Topic listing
 
@@ -41,13 +31,13 @@ actor KafkaService {
         let partitions: [Int32]
         do {
             partitions = try await protocolClient.listPartitions(bootstrapServers: bootstrapServers, topic: topic)
-            log("listPartitions OK: \(partitions)")
+            logger.debug("listPartitions OK: \(partitions)")
         } catch {
-            log("listPartitions ERROR: \(error)")
+            logger.error("listPartitions ERROR: \(error)")
             throw KafkaServiceError.metadataFailed(error.localizedDescription)
         }
         guard !partitions.isEmpty else {
-            log("noPartitions for \(topic)")
+            logger.warning("noPartitions for \(topic)")
             throw KafkaServiceError.noPartitions(topic)
         }
 
@@ -59,9 +49,9 @@ actor KafkaService {
                 topic: topic,
                 partitions: partitions
             )
-            log("listEndOffsets OK: \(endOffsets)")
+            logger.debug("listEndOffsets OK: \(endOffsets)")
         } catch {
-            log("listEndOffsets ERROR: \(error)")
+            logger.error("listEndOffsets ERROR: \(error)")
             throw KafkaServiceError.metadataFailed(error.localizedDescription)
         }
 
@@ -72,10 +62,10 @@ actor KafkaService {
                 topic: topic,
                 partitions: partitions
             )
-            log("listStartOffsets OK: \(startOffsets)")
+            logger.debug("listStartOffsets OK: \(startOffsets)")
         } catch {
-            log("listStartOffsets ERROR: \(error)")
-            // Non-fatal — fall back to offset 0
+            // Non-fatal — log and fall back to offset 0 per partition
+            logger.warning("listStartOffsets failed, falling back to offset 0: \(error)")
             startOffsets = [:]
         }
 
@@ -90,10 +80,10 @@ actor KafkaService {
             let logStart = startOffsets[partitionId] ?? 0
             let rawStart = max(0, endOffset - Int64(quotaPerPartition))
             let startOffset = max(rawStart, logStart)
-            log("partition=\(partitionId) endOffset=\(endOffset) logStart=\(logStart) startOffset=\(startOffset)")
+            logger.debug("partition=\(partitionId) endOffset=\(endOffset) logStart=\(logStart) startOffset=\(startOffset)")
 
             if startOffset >= endOffset {
-                log("partition \(partitionId) is empty, skipping")
+                logger.debug("partition \(partitionId) is empty, skipping")
                 continue // empty partition
             }
 
@@ -106,10 +96,10 @@ actor KafkaService {
                     bootstrapServers: bootstrapServers,
                     limit: quotaPerPartition
                 )
-                log("partition \(partitionId) got \(msgs.count) messages")
+                logger.debug("partition \(partitionId) got \(msgs.count) messages")
                 allMessages.append(contentsOf: msgs)
             } catch {
-                log("fetchPartitionMessages ERROR partition=\(partitionId): \(error)")
+                logger.error("fetchPartitionMessages ERROR partition=\(partitionId): \(error)")
                 continue // skip partition on error
             }
         }
@@ -130,7 +120,7 @@ actor KafkaService {
         bootstrapServers: String,
         limit: Int
     ) async throws -> [KafkaMessage] {
-        log("Fetching partition=\(partition) offset=\(startOffset)...\(endOffset) limit=\(limit)")
+        logger.debug("Fetching partition=\(partition) offset=\(startOffset)...\(endOffset) limit=\(limit)")
         let fetched = try await protocolClient.fetchMessages(
             bootstrapServers: bootstrapServers,
             topic: topic,
@@ -138,9 +128,10 @@ actor KafkaService {
             startOffset: startOffset,
             maxMessages: limit
         )
-        log("fetchMessages returned \(fetched.count) raw messages for partition=\(partition)")
+        logger.debug("fetchMessages returned \(fetched.count) raw messages for partition=\(partition)")
         return fetched.compactMap { msg -> KafkaMessage? in
             guard msg.offset < endOffset else { return nil }
+            // Kafka timestamps are in milliseconds since epoch
             let date: Date? = msg.timestamp.map { Date(timeIntervalSince1970: Double($0) / 1000.0) }
             return KafkaMessage(
                 topic: topic,
@@ -178,28 +169,42 @@ actor KafkaService {
         )
 
         let producerTask = Task {
-            do { try await producer.run() } catch { }
+            do {
+                try await producer.run()
+            } catch {
+                logger.error("Producer run failed: \(error)")
+            }
         }
 
+        // Ensure producerTask is always cancelled on exit
         let messageID: KafkaProducerMessageID
-        if let key = key, !key.isEmpty {
-            messageID = try producer.send(
-                KafkaProducerMessage(topic: topic, key: key, value: value)
-            )
-        } else {
-            messageID = try producer.send(
-                KafkaProducerMessage<Never, String>(topic: topic, value: value)
-            )
+        do {
+            if let key = key, !key.isEmpty {
+                messageID = try producer.send(
+                    KafkaProducerMessage(topic: topic, key: key, value: value)
+                )
+            } else {
+                messageID = try producer.send(
+                    KafkaProducerMessage<Never, String>(topic: topic, value: value)
+                )
+            }
+        } catch {
+            producerTask.cancel()
+            throw error
         }
 
         // Wait for delivery report (with timeout)
-        var delivered = false
-        var deliveryError: Error? = nil
-
         let timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            try? await Task.sleep(nanoseconds: 10_000_000_000) // 10s
             producerTask.cancel()
         }
+        defer {
+            timeoutTask.cancel()
+            producerTask.cancel()
+        }
+
+        var delivered = false
+        var deliveryError: Error? = nil
 
         for await event in events {
             switch event {
@@ -217,9 +222,6 @@ actor KafkaService {
             if delivered { break }
         }
 
-        timeoutTask.cancel()
-        producerTask.cancel()
-
         if let error = deliveryError {
             throw error
         }
@@ -232,7 +234,7 @@ actor KafkaService {
         let parts = first.components(separatedBy: ":")
         let host = parts[0].trimmingCharacters(in: .whitespaces)
         let port = parts.count > 1 ? Int(parts[1]) ?? 9092 : 9092
-        return try KafkaConfiguration.BrokerAddress(host: host, port: port)
+        return KafkaConfiguration.BrokerAddress(host: host, port: port)
     }
 }
 

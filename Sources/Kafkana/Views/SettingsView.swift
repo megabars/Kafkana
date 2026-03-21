@@ -16,7 +16,17 @@ struct SettingsView: View {
     }
 
     var isValidServers: Bool {
-        !bootstrapServersInput.trimmingCharacters(in: .whitespaces).isEmpty
+        let servers = bootstrapServersInput.trimmingCharacters(in: .whitespaces)
+        guard !servers.isEmpty else { return false }
+        return servers.components(separatedBy: ",").allSatisfy { entry in
+            let part = entry.trimmingCharacters(in: .whitespaces)
+            let components = part.components(separatedBy: ":")
+            guard components.count == 2 else { return false }
+            let host = components[0].trimmingCharacters(in: .whitespaces)
+            let portStr = components[1].trimmingCharacters(in: .whitespaces)
+            guard !host.isEmpty, let port = Int(portStr), (1...65535).contains(port) else { return false }
+            return true
+        }
     }
 
     var isValidMaxMessages: Bool {
@@ -84,7 +94,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                 if !isValidServers && !bootstrapServersInput.isEmpty {
-                    Text("Введите адрес хоста")
+                    Text("Формат: host:port (например localhost:9092)")
                         .foregroundColor(.red)
                         .font(.caption)
                 }

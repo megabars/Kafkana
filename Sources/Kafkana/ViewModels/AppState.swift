@@ -47,15 +47,11 @@ class AppState: ObservableObject {
             let servers = AppSettings.shared.bootstrapServers
             do {
                 let result = try await kafkaService.listTopics(bootstrapServers: servers)
-                await MainActor.run {
-                    self.topics = result
-                    self.isLoadingTopics = false
-                }
+                self.topics = result
+                self.isLoadingTopics = false
             } catch {
-                await MainActor.run {
-                    self.topicsError = error.localizedDescription
-                    self.isLoadingTopics = false
-                }
+                self.topicsError = error.localizedDescription
+                self.isLoadingTopics = false
             }
         }
     }
@@ -79,16 +75,12 @@ class AppState: ObservableObject {
                     maxMessages: max
                 )
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    self.messages = result
-                    self.isLoadingMessages = false
-                }
+                self.messages = result
+                self.isLoadingMessages = false
             } catch {
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    self.messagesError = error.localizedDescription
-                    self.isLoadingMessages = false
-                }
+                self.messagesError = error.localizedDescription
+                self.isLoadingMessages = false
             }
         }
     }

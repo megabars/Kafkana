@@ -7,6 +7,7 @@ struct MessageDetailView: View {
     @Environment(\.dismiss) var dismiss
 
     @State private var selectedFormat: MessageFormat = .text
+    @State private var pendingResend = false
 
     var formattedValue: String {
         switch selectedFormat {
@@ -110,11 +111,8 @@ struct MessageDetailView: View {
             HStack {
                 Spacer()
                 Button("Переотправить") {
+                    pendingResend = true
                     dismiss()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        appState.messageForResend = message
-                        appState.showSendMessage = true
-                    }
                 }
                 Button("Закрыть") { dismiss() }
                     .keyboardShortcut(.escape, modifiers: [])
@@ -124,6 +122,12 @@ struct MessageDetailView: View {
         .frame(minWidth: 600, minHeight: 400)
         .onAppear {
             selectedFormat = settings.defaultFormat
+        }
+        .onDisappear {
+            if pendingResend {
+                appState.messageForResend = message
+                appState.showSendMessage = true
+            }
         }
     }
 

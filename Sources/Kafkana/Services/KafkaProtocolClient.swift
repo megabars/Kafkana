@@ -1,8 +1,11 @@
 import Foundation
+import Logging
 
-/// Pure Swift implementation of minimal Kafka wire protocol (API keys 2 and 3)
+/// Pure Swift implementation of minimal Kafka wire protocol (API keys 1, 2, 3)
 /// Uses POSIX sockets directly for reliability.
 actor KafkaProtocolClient {
+
+    private let logger = Logger(label: "kafkana.protocol")
 
     // MARK: - Public API
 
@@ -43,34 +46,35 @@ actor KafkaProtocolClient {
         return try parseFetchResponse(data: data, topic: topic, partition: partition, limit: maxMessages)
     }
 
-    // MARK: - POSIX socket send/receive (blocking, run on background queue)
+    // MARK: - POSIX socket send/receive with retry
 
-    private func sendReceive(host: String, port: Int, request: Data) async throws -> Data {
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    let result = try KafkaProtocolClient.blockingSendReceive(host: host, port: port, request: request)
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(throwing: error)
+    private func sendReceive(host: String, port: Int, request: Data, attempt: Int = 0) async throws -> Data {
+        let logger = self.logger
+        do {
+            return try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let result = try KafkaProtocolClient.blockingSendReceive(
+                            host: host, port: port, request: request, logger: logger
+                        )
+                        continuation.resume(returning: result)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
                 }
             }
-        }
-    }
-
-    private static func log(_ msg: String) {
-        let line = "\(Date()) \(msg)\n"
-        if let data = line.data(using: .utf8) {
-            let url = URL(fileURLWithPath: "/tmp/kafkana_debug.log")
-            if let fh = try? FileHandle(forWritingTo: url) {
-                fh.seekToEndOfFile(); fh.write(data); try? fh.close()
-            } else {
-                try? data.write(to: url)
+        } catch {
+            // Retry once on transient network errors
+            if attempt == 0 {
+                logger.warning("Request failed, retrying: \(error)")
+                try await Task.sleep(nanoseconds: 500_000_000) // 500ms
+                return try await sendReceive(host: host, port: port, request: request, attempt: 1)
             }
+            throw error
         }
     }
 
-    private static func blockingSendReceive(host: String, port: Int, request: Data) throws -> Data {
+    private static func blockingSendReceive(host: String, port: Int, request: Data, logger: Logger) throws -> Data {
         // Resolve hostname
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
@@ -93,23 +97,33 @@ actor KafkaProtocolClient {
 
         // Set send/receive timeouts (10 seconds)
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
-        setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(sockfd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let rcvResult = setsockopt(sockfd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        if rcvResult != 0 {
+            logger.warning("Failed to set SO_RCVTIMEO: errno \(errno)")
+        }
+        let sndResult = setsockopt(sockfd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        if sndResult != 0 {
+            logger.warning("Failed to set SO_SNDTIMEO: errno \(errno)")
+        }
 
         // Connect
         let cr = connect(sockfd, info.pointee.ai_addr, info.pointee.ai_addrlen)
-        log("connect result=\(cr), errno=\(errno), family=\(info.pointee.ai_family)")
+        logger.debug("connect result=\(cr), errno=\(errno), family=\(info.pointee.ai_family)")
         guard cr == 0 else {
             throw KafkaProtocolError.connectionFailed("connect() failed: errno \(errno)")
         }
 
         // Send all bytes
-        log("sending \(request.count) bytes: \(request.prefix(30).map{String(format:"%02x",$0)}.joined())")
+        logger.debug("sending \(request.count) bytes: \(request.prefix(30).map{String(format:"%02x",$0)}.joined())")
         try request.withUnsafeBytes { (ptr: UnsafeRawBufferPointer) throws -> Void in
+            guard !request.isEmpty else { return }
+            guard let baseAddress = ptr.baseAddress else {
+                throw KafkaProtocolError.incompleteResponse
+            }
             var sent = 0
             while sent < request.count {
-                let n = Darwin.send(sockfd, ptr.baseAddress!.advanced(by: sent), request.count - sent, 0)
-                log("send n=\(n), errno=\(errno)")
+                let n = Darwin.send(sockfd, baseAddress.advanced(by: sent), request.count - sent, 0)
+                logger.debug("send n=\(n), errno=\(errno)")
                 guard n > 0 else { throw KafkaProtocolError.incompleteResponse }
                 sent += n
             }
@@ -120,15 +134,16 @@ actor KafkaProtocolClient {
         var totalRead = 0
         while totalRead < 4 {
             let n = lenBuf.withUnsafeMutableBytes { ptr -> Int in
-                Darwin.recv(sockfd, ptr.baseAddress!.advanced(by: totalRead), 4 - totalRead, 0)
+                guard let baseAddress = ptr.baseAddress else { return -1 }
+                return Darwin.recv(sockfd, baseAddress.advanced(by: totalRead), 4 - totalRead, 0)
             }
-            log("recv(4) n=\(n), errno=\(errno)")
+            logger.debug("recv(4) n=\(n), errno=\(errno)")
             guard n > 0 else { throw KafkaProtocolError.incompleteResponse }
             totalRead += n
         }
 
         let bodyLen = Int(Int32(bigEndian: lenBuf.withUnsafeBytes { $0.load(as: Int32.self) }))
-        log("bodyLen=\(bodyLen), lenBuf=\(lenBuf.map{String(format:"%02x",$0)}.joined())")
+        logger.debug("bodyLen=\(bodyLen), lenBuf=\(lenBuf.map{String(format:"%02x",$0)}.joined())")
         guard bodyLen > 0, bodyLen < 16_000_000 else {
             throw KafkaProtocolError.invalidResponseLength
         }
@@ -138,9 +153,10 @@ actor KafkaProtocolClient {
         totalRead = 0
         while totalRead < bodyLen {
             let n = bodyBuf.withUnsafeMutableBytes { ptr -> Int in
-                Darwin.recv(sockfd, ptr.baseAddress!.advanced(by: totalRead), bodyLen - totalRead, 0)
+                guard let baseAddress = ptr.baseAddress else { return -1 }
+                return Darwin.recv(sockfd, baseAddress.advanced(by: totalRead), bodyLen - totalRead, 0)
             }
-            log("recv(body) n=\(n), total=\(totalRead+max(0,n))/\(bodyLen)")
+            logger.debug("recv(body) n=\(n), total=\(totalRead+max(0,n))/\(bodyLen)")
             guard n > 0 else { throw KafkaProtocolError.incompleteResponse }
             totalRead += n
         }
@@ -354,7 +370,7 @@ actor KafkaProtocolClient {
         pos += 4 // partition id
         let errorCode = data.readInt16(at: pos); pos += 2
         guard errorCode == 0 else {
-            KafkaProtocolClient.log("Fetch error code: \(errorCode)")
+            logger.warning("Fetch error code: \(errorCode) for topic=\(topic) partition=\(partition)")
             return []
         }
 
@@ -369,7 +385,7 @@ actor KafkaProtocolClient {
         }
 
         let recordsSize = Int(data.readInt32(at: pos)); pos += 4
-        KafkaProtocolClient.log("recordsSize=\(recordsSize)")
+        logger.debug("recordsSize=\(recordsSize)")
         guard recordsSize > 0 else { return [] }
         let recordsEnd = pos + recordsSize
         guard recordsEnd <= data.count else { return [] }
@@ -387,6 +403,7 @@ actor KafkaProtocolClient {
             pos += 4 // partitionLeaderEpoch
             let magic = data[pos]; pos += 1
 
+            // magic == 2 means RecordBatch format (Kafka 0.11+)
             if magic == 2 {
                 pos += 4 // crc
                 pos += 2 // attributes
@@ -407,6 +424,7 @@ actor KafkaProtocolClient {
                     guard recEnd <= data.count else { break }
 
                     pos += 1 // attributes
+                    // timestampDelta is zigzag-encoded offset from firstTimestamp (ms)
                     let timestampDelta = readZigzagVarlong(data, at: &pos)
                     let offsetDelta = readZigzagVarint(data, at: &pos)
 
@@ -444,13 +462,13 @@ actor KafkaProtocolClient {
                 }
             } else {
                 // Old message format (magic 0/1) — skip entire batch
-                KafkaProtocolClient.log("Old message format magic=\(magic), skipping batch")
+                logger.debug("Old message format magic=\(magic), skipping batch")
             }
 
             pos = batchEnd
         }
 
-        KafkaProtocolClient.log("parseFetchResponse: \(messages.count) messages")
+        logger.debug("parseFetchResponse: \(messages.count) messages from topic=\(topic) partition=\(partition)")
         return messages
     }
 
@@ -486,8 +504,16 @@ actor KafkaProtocolClient {
         let first = servers.components(separatedBy: ",").first?.trimmingCharacters(in: .whitespaces) ?? servers
         let parts = first.components(separatedBy: ":")
         let host = parts[0].trimmingCharacters(in: .whitespaces)
-        let port = parts.count > 1 ? Int(parts[1]) ?? 9092 : 9092
         guard !host.isEmpty else { throw KafkaProtocolError.invalidConfiguration }
+        let port: Int
+        if parts.count > 1 {
+            guard let p = Int(parts[1]), (1...65535).contains(p) else {
+                throw KafkaProtocolError.invalidPort
+            }
+            port = p
+        } else {
+            port = 9092
+        }
         return (host, port)
     }
 }
@@ -514,7 +540,7 @@ enum KafkaProtocolError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidConfiguration: return "Неверная конфигурация брокеров"
-        case .invalidPort: return "Неверный порт"
+        case .invalidPort: return "Неверный порт (допустимо 1–65535)"
         case .connectionFailed(let msg): return "Ошибка подключения: \(msg)"
         case .connectionCancelled: return "Соединение прервано"
         case .incompleteResponse: return "Неполный ответ от брокера"
