@@ -13,38 +13,38 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(action: { appState.showSettings = true }) {
+                Button(action: { appState.activeSheet = .settings }) {
                     Image(systemName: "gear")
                 }
-                .help("Настройки")
+                .help(L10n.settings)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button(action: { appState.showAbout = true }) {
+                Button(action: { appState.activeSheet = .about }) {
                     Image(systemName: "info.circle")
                 }
-                .help("О программе")
+                .help(L10n.aboutKafkana)
             }
         }
-        .sheet(isPresented: $appState.showSettings) {
-            SettingsView()
-                .environmentObject(settings)
+        .sheet(item: $appState.activeSheet) { sheet in
+            switch sheet {
+            case .settings:
+                SettingsView()
+                    .environmentObject(settings)
+                    .environmentObject(appState)
+            case .about:
+                AboutView()
+            case .messageDetail(let message):
+                MessageDetailView(message: message)
+                    .environmentObject(appState)
+                    .environmentObject(settings)
+            case .sendMessage:
+                SendMessageView(
+                    topic: appState.selectedTopic ?? "",
+                    prefill: appState.messageForResend
+                )
                 .environmentObject(appState)
-        }
-        .sheet(isPresented: $appState.showAbout) {
-            AboutView()
-        }
-        .sheet(item: $appState.selectedMessage) { message in
-            MessageDetailView(message: message)
-                .environmentObject(appState)
-                .environmentObject(settings)
-        }
-        .sheet(isPresented: $appState.showSendMessage) {
-            SendMessageView(
-                topic: appState.selectedTopic ?? "",
-                prefill: appState.messageForResend
-            )
-            .environmentObject(appState)
-            .onDisappear { appState.messageForResend = nil }
+                .onDisappear { appState.messageForResend = nil }
+            }
         }
     }
 }

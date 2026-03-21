@@ -28,7 +28,7 @@ struct MessageListView: View {
                     if appState.isLoadingMessages {
                         ProgressView()
                             .scaleEffect(0.7)
-                        Text("Загрузка…")
+                        Text(L10n.loading)
                             .foregroundColor(.secondary)
                             .font(.caption)
                     }
@@ -36,25 +36,25 @@ struct MessageListView: View {
                     // Кнопка открытия деталей выбранного сообщения
                     Button(action: openSelected) {
                         Image(systemName: "doc.text.magnifyingglass")
-                        Text("Открыть")
+                        Text(L10n.open)
                     }
                     .disabled(selectedMessage == nil)
-                    .help("Открыть выбранное сообщение")
+                    .help(L10n.openSelectedMessage)
 
                     Button(action: { appState.reloadMessages() }) {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .help("Перезагрузить сообщения")
+                    .help(L10n.reloadMessages)
                     .disabled(appState.isLoadingMessages)
 
                     Button(action: {
                         appState.messageForResend = nil
-                        appState.showSendMessage = true
+                        appState.activeSheet = .sendMessage
                     }) {
                         Image(systemName: "paperplane")
-                        Text("Отправить")
+                        Text(L10n.send)
                     }
-                    .help("Отправить сообщение в топик")
+                    .help(L10n.sendMessageToTopic)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -83,7 +83,7 @@ struct MessageListView: View {
                         }
                         .width(60)
 
-                        TableColumn("Сообщение") { msg in
+                        TableColumn(L10n.columnMessage) { msg in
                             Text(msg.truncatedValue)
                                 .lineLimit(1)
                                 .font(.system(.body, design: .monospaced))
@@ -121,23 +121,24 @@ struct MessageListView: View {
                     .contextMenu(forSelectionType: KafkaMessage.ID.self) { ids in
                         let msgs = ids.compactMap { id in appState.currentPageMessages.first { $0.id == id } }
                         if let msg = msgs.first {
-                            Button("Просмотреть") {
-                                appState.selectedMessage = msg
+                            Button(L10n.view) {
+                                appState.activeSheet = .messageDetail(msg)
                             }
                             Divider()
-                            Button("Переотправить") {
+                            Button(L10n.resend) {
                                 appState.messageForResend = msg
-                                appState.showSendMessage = true
+                                appState.activeSheet = .sendMessage
                             }
                         }
                     } primaryAction: { ids in
                         if let id = ids.first,
                            let msg = appState.currentPageMessages.first(where: { $0.id == id }) {
-                            appState.selectedMessage = msg
+                            appState.activeSheet = .messageDetail(msg)
                         }
                     }
                     .onChange(of: sortOrder) { _, newOrder in
                         appState.messages.sort(using: newOrder)
+                        appState.currentPage = 0
                     }
                     // Сброс выделения при смене топика
                     .onChange(of: appState.selectedTopic) { _, _ in
@@ -148,7 +149,7 @@ struct MessageListView: View {
 
                     // Pagination
                     HStack {
-                        Text("\(appState.messages.count) сообщений")
+                        Text(L10n.messagesCount(appState.messages.count))
                             .font(.caption)
                             .foregroundColor(.secondary)
 
@@ -161,7 +162,7 @@ struct MessageListView: View {
                             .disabled(appState.currentPage == 0)
                             .buttonStyle(.plain)
 
-                            Text("Стр. \(appState.currentPage + 1) из \(appState.totalPages)")
+                            Text(L10n.pageOf(appState.currentPage + 1, appState.totalPages))
                                 .font(.caption)
 
                             Button(action: appState.nextPage) {
@@ -179,7 +180,7 @@ struct MessageListView: View {
                     Image(systemName: "tray.2")
                         .font(.system(size: 40))
                         .foregroundColor(.secondary)
-                    Text("Выберите топик")
+                    Text(L10n.selectTopic)
                         .font(.title3)
                         .foregroundColor(.secondary)
                 }
@@ -191,6 +192,6 @@ struct MessageListView: View {
 
     private func openSelected() {
         guard let msg = selectedMessage else { return }
-        appState.selectedMessage = msg
+        appState.activeSheet = .messageDetail(msg)
     }
 }

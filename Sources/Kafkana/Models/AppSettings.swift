@@ -1,5 +1,6 @@
 import Foundation
 
+@MainActor
 class AppSettings: ObservableObject {
     static let shared = AppSettings()
 

@@ -64,6 +64,8 @@ actor KafkaProtocolClient {
                 }
             }
         } catch {
+            // Don't retry on cancellation
+            try Task.checkCancellation()
             // Retry once on transient network errors
             if attempt == 0 {
                 logger.warning("Request failed, retrying: \(error)")
@@ -124,7 +126,7 @@ actor KafkaProtocolClient {
             while sent < request.count {
                 let n = Darwin.send(sockfd, baseAddress.advanced(by: sent), request.count - sent, 0)
                 logger.debug("send n=\(n), errno=\(errno)")
-                guard n > 0 else { throw KafkaProtocolError.incompleteResponse }
+                guard n > 0 else { throw KafkaProtocolError.sendFailed(errno) }
                 sent += n
             }
         }
@@ -444,18 +446,32 @@ actor KafkaProtocolClient {
                         pos += valueLen
                     }
 
-                    // Skip headers
+                    // Parse headers
+                    var parsedHeaders: [(name: String, value: String)] = []
                     let headersCount = readZigzagVarint(data, at: &pos)
                     for _ in 0..<max(0, headersCount) {
                         let hKeyLen = readZigzagVarint(data, at: &pos)
-                        if hKeyLen > 0 { pos += hKeyLen }
+                        var hKeyStr = ""
+                        if hKeyLen > 0 {
+                            let end = min(pos + hKeyLen, data.count)
+                            hKeyStr = String(bytes: data[pos..<end], encoding: .utf8) ?? ""
+                            pos += hKeyLen
+                        }
                         let hValLen = readZigzagVarint(data, at: &pos)
-                        if hValLen > 0 { pos += hValLen }
+                        var hValStr = ""
+                        if hValLen > 0 {
+                            let end = min(pos + hValLen, data.count)
+                            hValStr = String(bytes: data[pos..<end], encoding: .utf8) ?? ""
+                            pos += hValLen
+                        }
+                        if !hKeyStr.isEmpty {
+                            parsedHeaders.append((name: hKeyStr, value: hValStr))
+                        }
                     }
 
                     let msgOffset = baseOffset + Int64(offsetDelta)
                     let timestamp = firstTimestamp >= 0 ? firstTimestamp + timestampDelta : nil
-                    messages.append(FetchedMessage(offset: msgOffset, timestamp: timestamp, key: keyStr, value: valueStr))
+                    messages.append(FetchedMessage(offset: msgOffset, timestamp: timestamp, key: keyStr, value: valueStr, headers: parsedHeaders))
 
                     pos = recEnd
                     if messages.count >= limit { break }
@@ -525,6 +541,7 @@ struct FetchedMessage {
     let timestamp: Int64?   // milliseconds since epoch, nil if unavailable
     let key: String?
     let value: String
+    let headers: [(name: String, value: String)]
 }
 
 // MARK: - Errors
@@ -536,6 +553,7 @@ enum KafkaProtocolError: Error, LocalizedError {
     case connectionCancelled
     case incompleteResponse
     case invalidResponseLength
+    case sendFailed(Int32)
 
     var errorDescription: String? {
         switch self {
@@ -545,6 +563,7 @@ enum KafkaProtocolError: Error, LocalizedError {
         case .connectionCancelled: return "Соединение прервано"
         case .incompleteResponse: return "Неполный ответ от брокера"
         case .invalidResponseLength: return "Неверная длина ответа"
+        case .sendFailed(let err): return "Ошибка отправки данных: errno \(err)"
         }
     }
 }

@@ -8,12 +8,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Build
 swift build
 
-# Run (must use open, not swift run — SwiftUI requires a process with a bundle)
+# Run with proper .app bundle (icon, Info.plist) — preferred method
+./run.sh
+
+# Run quick (no icon/plist, but faster)
 swift build && open .build/debug/Kafkana
 
 # Clean build
 swift package clean && swift build
 ```
+
+`swift run` does not work — SwiftUI requires a process with a bundle. Always use `open` or `run.sh`.
 
 There are no tests in this project.
 
@@ -48,6 +53,8 @@ There are no tests in this project.
 
 `KafkaService.sendMessage` creates a short-lived `KafkaProducer`, sends one message, waits for a delivery report via the events `AsyncSequence`, then cancels the producer. A 10-second timeout task cancels the producer if no delivery report arrives.
 
-### Localization
+### Constraints
 
-`Resources/en.lproj/` and `Resources/ru.lproj/` contain `Localizable.strings`. Language selection in Settings requires an app restart (SwiftUI limitation).
+- Plaintext connections only (no SASL/TLS)
+- Messages displayed as UTF-8 text (binary payloads not supported)
+- `swift-kafka-client 1.0.0-alpha.1` does not support sending headers

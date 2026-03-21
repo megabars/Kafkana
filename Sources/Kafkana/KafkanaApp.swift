@@ -18,13 +18,13 @@ struct KafkanaApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("О программе Kafkana") {
-                    appState.showAbout = true
+                Button(L10n.aboutKafkana) {
+                    appState.activeSheet = .about
                 }
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Настройки…") {
-                    appState.showSettings = true
+                Button(L10n.settingsEllipsis) {
+                    appState.activeSheet = .settings
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }

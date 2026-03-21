@@ -12,26 +12,26 @@ struct AboutView: View {
             VStack(spacing: 4) {
                 Text("Kafkana")
                     .font(.largeTitle.bold())
-                Text("Версия 1.0.0")
+                Text(L10n.version)
                     .foregroundColor(.secondary)
             }
 
-            Text("Инструмент для просмотра и отправки\nсообщений Apache Kafka")
+            Text(L10n.aboutDescription)
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
 
             Divider()
 
             VStack(spacing: 4) {
-                Text("Автор: Ivan Mezentsev")
+                Text(L10n.author)
                     .font(.caption)
                     .foregroundColor(.secondary)
-                Text("Переписано на SwiftUI для macOS")
+                Text(L10n.builtWith)
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
 
-            Button("Закрыть") { dismiss() }
+            Button(L10n.close) { dismiss() }
                 .keyboardShortcut(.escape, modifiers: [])
         }
         .padding(32)

@@ -10,11 +10,15 @@ struct KafkaMessage: Identifiable, Hashable {
     let value: String
     let headers: [(name: String, value: String)]
 
-    var formattedTimestamp: String {
-        guard let ts = timestamp else { return "—" }
+    private static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
-        return f.string(from: ts)
+        return f
+    }()
+
+    var formattedTimestamp: String {
+        guard let ts = timestamp else { return "—" }
+        return Self.timestampFormatter.string(from: ts)
     }
 
     var truncatedValue: String {

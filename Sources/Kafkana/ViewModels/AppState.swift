@@ -12,11 +12,24 @@ class AppState: ObservableObject {
     @Published var topicsError: String? = nil
     @Published var messagesError: String? = nil
 
-    @Published var showSettings = false
-    @Published var showAbout = false
-    @Published var showSendMessage = false
-    @Published var selectedMessage: KafkaMessage? = nil
+    @Published var activeSheet: ActiveSheet? = nil
     @Published var messageForResend: KafkaMessage? = nil
+
+    enum ActiveSheet: Identifiable {
+        case settings
+        case about
+        case messageDetail(KafkaMessage)
+        case sendMessage
+
+        var id: String {
+            switch self {
+            case .settings: return "settings"
+            case .about: return "about"
+            case .messageDetail(let msg): return "detail-\(msg.id)"
+            case .sendMessage: return "sendMessage"
+            }
+        }
+    }
 
     // Pagination
     @Published var currentPage = 0
@@ -35,11 +48,14 @@ class AppState: ObservableObject {
 
     private let kafkaService = KafkaService()
     private var fetchTask: Task<Void, Never>? = nil
+    private var hasLoadedInitialTopics = false
 
     // MARK: - Topics
 
-    func loadTopics() {
+    func loadTopics(force: Bool = false) {
         guard !isLoadingTopics else { return }
+        if hasLoadedInitialTopics && !force { return }
+        hasLoadedInitialTopics = true
         isLoadingTopics = true
         topicsError = nil
 
@@ -106,6 +122,12 @@ class AppState: ObservableObject {
             value: value,
             headers: headers
         )
+    }
+
+    // MARK: - Connection test
+
+    func testConnection(bootstrapServers: String) async throws {
+        try await kafkaService.testConnection(bootstrapServers: bootstrapServers)
     }
 
     // MARK: - Pagination

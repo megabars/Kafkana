@@ -21,10 +21,10 @@ struct MessageDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Header
             HStack {
-                Text("Детали сообщения")
+                Text(L10n.messageDetails)
                     .font(.headline)
                 Spacer()
-                Picker("Формат", selection: $selectedFormat) {
+                Picker(L10n.format, selection: $selectedFormat) {
                     ForEach(MessageFormat.allCases) { fmt in
                         Text(fmt.displayName).tag(fmt)
                     }
@@ -45,11 +45,11 @@ struct MessageDetailView: View {
             // Metadata
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
-                    Text("Топик:").foregroundColor(.secondary)
+                    Text(L10n.topicLabel).foregroundColor(.secondary)
                     Text(message.topic).font(.system(.body, design: .monospaced))
                 }
                 GridRow {
-                    Text("Партиция:").foregroundColor(.secondary)
+                    Text(L10n.partitionLabel).foregroundColor(.secondary)
                     Text("\(message.partition)")
                 }
                 GridRow {
@@ -62,7 +62,7 @@ struct MessageDetailView: View {
                 }
                 if let key = message.key, !key.isEmpty {
                     GridRow {
-                        Text("Ключ:").foregroundColor(.secondary)
+                        Text(L10n.keyLabel).foregroundColor(.secondary)
                         Text(key).font(.system(.body, design: .monospaced))
                     }
                 }
@@ -79,7 +79,7 @@ struct MessageDetailView: View {
                         .padding(.horizontal)
                         .padding(.top, 8)
 
-                    ForEach(message.headers, id: \.name) { header in
+                    ForEach(Array(message.headers.enumerated()), id: \.offset) { _, header in
                         HStack {
                             Text(header.name)
                                 .font(.system(.caption, design: .monospaced))
@@ -110,11 +110,11 @@ struct MessageDetailView: View {
             // Footer actions
             HStack {
                 Spacer()
-                Button("Переотправить") {
+                Button(L10n.resend) {
                     pendingResend = true
                     dismiss()
                 }
-                Button("Закрыть") { dismiss() }
+                Button(L10n.close) { dismiss() }
                     .keyboardShortcut(.escape, modifiers: [])
             }
             .padding()
@@ -126,7 +126,7 @@ struct MessageDetailView: View {
         .onDisappear {
             if pendingResend {
                 appState.messageForResend = message
-                appState.showSendMessage = true
+                appState.activeSheet = .sendMessage
             }
         }
     }

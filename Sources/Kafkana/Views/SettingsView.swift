@@ -21,11 +21,15 @@ struct SettingsView: View {
         return servers.components(separatedBy: ",").allSatisfy { entry in
             let part = entry.trimmingCharacters(in: .whitespaces)
             let components = part.components(separatedBy: ":")
-            guard components.count == 2 else { return false }
             let host = components[0].trimmingCharacters(in: .whitespaces)
-            let portStr = components[1].trimmingCharacters(in: .whitespaces)
-            guard !host.isEmpty, let port = Int(portStr), (1...65535).contains(port) else { return false }
-            return true
+            guard !host.isEmpty else { return false }
+            if components.count == 1 { return true } // host without port — default 9092
+            if components.count == 2 {
+                let portStr = components[1].trimmingCharacters(in: .whitespaces)
+                guard let port = Int(portStr), (1...65535).contains(port) else { return false }
+                return true
+            }
+            return false
         }
     }
 
@@ -38,7 +42,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             // Заголовок
             HStack {
-                Text("Настройки")
+                Text(L10n.settings)
                     .font(.headline)
                 Spacer()
             }
@@ -49,26 +53,26 @@ struct SettingsView: View {
 
             TabView {
                 connectionTab
-                    .tabItem { Label("Подключение", systemImage: "network") }
+                    .tabItem { Label(L10n.connectionTab, systemImage: "network") }
 
                 displayTab
-                    .tabItem { Label("Отображение", systemImage: "eye") }
+                    .tabItem { Label(L10n.displayTab, systemImage: "eye") }
 
                 interfaceTab
-                    .tabItem { Label("Интерфейс", systemImage: "globe") }
+                    .tabItem { Label(L10n.interfaceTab, systemImage: "globe") }
             }
 
             Divider()
 
             HStack {
                 Spacer()
-                Button("Закрыть") { dismiss() }
+                Button(L10n.close) { dismiss() }
                     .keyboardShortcut(.escape, modifiers: [])
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
-        .frame(width: 480, height: 370)
+        .frame(width: 480, height: 400)
         .onAppear {
             bootstrapServersInput = settings.bootstrapServers
             maxMessagesInput = "\(settings.maxMessages)"
@@ -81,7 +85,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             // Bootstrap серверы
             VStack(alignment: .leading, spacing: 4) {
-                Text("Bootstrap серверы:")
+                Text(L10n.bootstrapServers)
                     .font(.callout)
                     .foregroundColor(.secondary)
                 TextField("localhost:9092", text: $bootstrapServersInput)
@@ -90,11 +94,11 @@ struct SettingsView: View {
                         testResult = nil
                         saveIfValid()
                     }
-                Text("Через запятую: broker1:9092,broker2:9092")
+                Text(L10n.bootstrapHint)
                     .font(.caption)
                     .foregroundColor(.secondary)
                 if !isValidServers && !bootstrapServersInput.isEmpty {
-                    Text("Формат: host:port (например localhost:9092)")
+                    Text(L10n.bootstrapError)
                         .foregroundColor(.red)
                         .font(.caption)
                 }
@@ -102,7 +106,7 @@ struct SettingsView: View {
 
             // Макс. сообщений
             VStack(alignment: .leading, spacing: 4) {
-                Text("Макс. сообщений (1–10000):")
+                Text(L10n.maxMessages)
                     .font(.callout)
                     .foregroundColor(.secondary)
                 TextField("100", text: $maxMessagesInput)
@@ -110,7 +114,7 @@ struct SettingsView: View {
                     .frame(width: 100)
                     .onChange(of: maxMessagesInput) { _, _ in saveIfValid() }
                 if !isValidMaxMessages && !maxMessagesInput.isEmpty {
-                    Text("Введите число от 1 до 10000")
+                    Text(L10n.maxMessagesError)
                         .foregroundColor(.red)
                         .font(.caption)
                 }
@@ -122,14 +126,14 @@ struct SettingsView: View {
                     if isTestingConnection {
                         ProgressView().scaleEffect(0.7)
                     }
-                    Text("Проверить соединение")
+                    Text(L10n.testConnection)
                 }
                 .disabled(!isValidServers || isTestingConnection)
 
                 if let result = testResult {
                     switch result {
                     case .success:
-                        Label("Успешно", systemImage: "checkmark.circle.fill")
+                        Label(L10n.success, systemImage: "checkmark.circle.fill")
                             .foregroundColor(.green)
                     case .failure(let msg):
                         Label(msg, systemImage: "xmark.circle.fill")
@@ -148,7 +152,7 @@ struct SettingsView: View {
 
     var displayTab: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Формат по умолчанию:")
+            Text(L10n.defaultFormat)
                 .font(.callout)
                 .foregroundColor(.secondary)
             Picker("", selection: $settings.defaultFormat) {
@@ -167,7 +171,7 @@ struct SettingsView: View {
 
     var interfaceTab: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Язык интерфейса:")
+            Text(L10n.interfaceLanguage)
                 .font(.callout)
                 .foregroundColor(.secondary)
             Picker("", selection: $settings.language) {
@@ -177,9 +181,6 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .frame(width: 200)
-            Text("Изменение языка требует перезапуска приложения.")
-                .font(.caption)
-                .foregroundColor(.secondary)
             Spacer()
         }
         .padding(20)
@@ -201,19 +202,14 @@ struct SettingsView: View {
         testResult = nil
         let servers = bootstrapServersInput
 
-        Task {
-            let service = KafkaService()
+        Task { @MainActor in
             do {
-                try await service.testConnection(bootstrapServers: servers)
-                await MainActor.run {
-                    isTestingConnection = false
-                    testResult = .success
-                }
+                try await appState.testConnection(bootstrapServers: servers)
+                isTestingConnection = false
+                testResult = .success
             } catch {
-                await MainActor.run {
-                    isTestingConnection = false
-                    testResult = .failure(error.localizedDescription)
-                }
+                isTestingConnection = false
+                testResult = .failure(error.localizedDescription)
             }
         }
     }

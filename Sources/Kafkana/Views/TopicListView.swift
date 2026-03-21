@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TopicListView: View {
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject var settings: AppSettings
 
     @State private var searchText = ""
 
@@ -14,17 +15,17 @@ struct TopicListView: View {
         VStack(spacing: 0) {
             // Header
             HStack {
-                Text("Топики")
+                Text(L10n.topics)
                     .font(.headline)
                 Spacer()
                 if appState.isLoadingTopics {
                     ProgressView().scaleEffect(0.7)
                 }
-                Button(action: { appState.loadTopics() }) {
+                Button(action: { appState.loadTopics(force: true) }) {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.plain)
-                .help("Обновить список топиков")
+                .help(L10n.refreshTopics)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -41,7 +42,7 @@ struct TopicListView: View {
                         .foregroundColor(.red)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 8)
-                    Button("Повторить") { appState.loadTopics() }
+                    Button(L10n.retry) { appState.loadTopics(force: true) }
                         .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,7 +52,7 @@ struct TopicListView: View {
                     Image(systemName: "tray")
                         .font(.title2)
                         .foregroundColor(.secondary)
-                    Text("Нет топиков")
+                    Text(L10n.noTopics)
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -77,7 +78,7 @@ struct TopicListView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundColor(.secondary)
                     .font(.caption)
-                TextField("Поиск", text: $searchText)
+                TextField(L10n.search, text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.caption)
                 if !searchText.isEmpty {
@@ -93,7 +94,7 @@ struct TopicListView: View {
 
             // Stats label
             if !appState.topics.isEmpty {
-                Text("\(appState.topics.count) топиков")
+                Text(L10n.topicsCount(appState.topics.count))
                     .font(.caption2)
                     .foregroundColor(.secondary)
                     .padding(.bottom, 4)

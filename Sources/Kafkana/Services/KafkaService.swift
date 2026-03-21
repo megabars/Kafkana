@@ -140,7 +140,7 @@ actor KafkaService {
                 timestamp: date,
                 key: msg.key,
                 value: msg.value,
-                headers: []
+                headers: msg.headers
             )
         }
     }

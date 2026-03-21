@@ -9,7 +9,6 @@ struct SendMessageView: View {
 
     @State private var key = ""
     @State private var value = ""
-    @State private var headers: [(name: String, value: String)] = []
     @State private var isSending = false
     @State private var sendError: String? = nil
     @State private var sendSuccess = false
@@ -18,7 +17,7 @@ struct SendMessageView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Header
             HStack {
-                Text("Отправить сообщение")
+                Text(L10n.sendMessage)
                     .font(.headline)
                 Spacer()
                 Button(action: { dismiss() }) {
@@ -32,42 +31,18 @@ struct SendMessageView: View {
 
             Form {
                 Section {
-                    LabeledContent("Топик:") {
+                    LabeledContent(L10n.topicLabel) {
                         Text(topic)
                             .font(.system(.body, design: .monospaced))
                             .foregroundColor(.secondary)
                     }
-                    LabeledContent("Ключ:") {
-                        TextField("Опционально", text: $key)
+                    LabeledContent(L10n.keyLabel) {
+                        TextField(L10n.optional, text: $key)
                             .font(.system(.body, design: .monospaced))
                     }
                 }
 
-                Section("Headers") {
-                    ForEach(headers.indices, id: \.self) { i in
-                        HStack {
-                            TextField("Имя", text: Binding(
-                                get: { headers[i].name },
-                                set: { headers[i].name = $0 }
-                            ))
-                            .frame(width: 150)
-                            TextField("Значение", text: Binding(
-                                get: { headers[i].value },
-                                set: { headers[i].value = $0 }
-                            ))
-                            Button(action: { headers.remove(at: i) }) {
-                                Image(systemName: "minus.circle.fill")
-                                    .foregroundColor(.red)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    Button(action: { headers.append((name: "", value: "")) }) {
-                        Label("Добавить header", systemImage: "plus.circle")
-                    }
-                }
-
-                Section("Сообщение *") {
+                Section(L10n.messageRequired) {
                     TextEditor(text: $value)
                         .font(.system(.body, design: .monospaced))
                         .frame(minHeight: 120)
@@ -81,17 +56,17 @@ struct SendMessageView: View {
             HStack {
                 if isSending {
                     ProgressView().scaleEffect(0.7)
-                    Text("Отправка…").foregroundColor(.secondary)
+                    Text(L10n.sending).foregroundColor(.secondary)
                 } else if sendSuccess {
                     Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
-                    Text("Отправлено!").foregroundColor(.green)
+                    Text(L10n.sent).foregroundColor(.green)
                 } else if let error = sendError {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red)
                     Text(error).foregroundColor(.red).font(.caption).lineLimit(2)
                 }
                 Spacer()
-                Button("Отмена") { dismiss() }
-                Button("Отправить") { send() }
+                Button(L10n.cancel) { dismiss() }
+                Button(L10n.send) { send() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                     .buttonStyle(.borderedProminent)
@@ -103,7 +78,6 @@ struct SendMessageView: View {
             if let msg = prefill {
                 key = msg.key ?? ""
                 value = msg.value
-                headers = msg.headers
             }
         }
     }
@@ -114,27 +88,23 @@ struct SendMessageView: View {
         sendError = nil
         sendSuccess = false
 
-        Task {
+        Task { @MainActor in
             do {
                 try await appState.sendMessage(
                     topic: topic,
                     key: key.isEmpty ? nil : key,
                     value: value,
-                    headers: headers.filter { !$0.name.isEmpty }
+                    headers: []
                 )
-                await MainActor.run {
-                    isSending = false
-                    sendSuccess = true
-                    appState.reloadMessages()
-                }
+                isSending = false
+                sendSuccess = true
+                appState.reloadMessages()
                 // Auto-hide success after 3s
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                await MainActor.run { sendSuccess = false }
+                sendSuccess = false
             } catch {
-                await MainActor.run {
-                    isSending = false
-                    sendError = error.localizedDescription
-                }
+                isSending = false
+                sendError = error.localizedDescription
             }
         }
     }
